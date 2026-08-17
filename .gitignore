@@ -1,0 +1,27 @@
+# Transcripts and recordings — never commit meeting content
+*.srt
+*.vtt
+*.tsv
+*.txt
+!requirements.txt
+*.json
+!package.json
+*.mkv
+*.mp4
+*.mov
+*.mp3
+*.m4a
+*.wav
+transcripts/
+recordings/
+
+# Local config (may contain personal paths)
+config.local.sh
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
