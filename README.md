@@ -1,110 +1,176 @@
-# Local Meeting Transcription Pipeline
+# Metatranscribe
 
-A fully offline meeting-transcription workflow for Apple Silicon Macs. Record a
-call, get a timestamped transcript, feed it to an LLM for minutes. No cloud
-transcription service, no API keys, no per-minute fees — the audio never leaves
-your machine.
+A hardened, fully offline meeting-transcription CLI for Apple Silicon Macs. Record a
+call, normalize and chunk the audio locally, transcribe with
+[`mlx-whisper`](https://github.com/ml-explore/mlx-examples), filter Whisper
+hallucinations and repetition loops, and export clean timestamped transcripts
+with a quality/gap report.
 
-Built around [`mlx-whisper`](https://github.com/ml-explore/mlx-examples), Apple's
-MLX port of OpenAI Whisper, which runs on the GPU of M-series Macs.
-
-> Tested on a MacBook Air M4 (macOS Sequoia) with Hindi/Hinglish meeting audio.
+No cloud transcription APIs, no per-minute fees — audio never leaves your Mac.
 
 ---
 
-## The pipeline
+## Pipeline
 
-```
-Google Meet ──▶ OBS Studio ──▶ folder watcher ──▶ mlx-whisper ──▶ .srt ──▶ LLM ──▶ Minutes
-              (local record)     (fswatch)        (local, GPU)            (your choice)
+```text
+Recording ──▶ ffmpeg normalize ──▶ pause-aware chunking ──▶ mlx-whisper ──▶ hallucination filter ──▶ .srt / .vtt / .txt / .tsv / .json
+              (16 kHz mono WAV)    (silencedetect)         (local GPU)     (repeat/gap report)
 ```
 
-Everything up to the final step runs entirely on your Mac and works with Wi-Fi
-switched off.
+---
+
+## Requirements
+
+- Apple Silicon Mac (`arm64`, M1 or newer)
+- macOS 13.5+
+- Python 3.11+
+- [`uv`](https://docs.astral.sh/uv/) (recommended) or `pip`
+- `ffmpeg` (`brew install ffmpeg`) — `fswatch` is no longer required
 
 ---
 
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/meet-mom-pipeline.git
-cd meet-mom-pipeline
-./install.sh
+git clone https://github.com/<you>/Metatranscribe.git
+cd Metatranscribe
+brew install ffmpeg
+
+# Install dependencies and expose the CLI in the local venv
+uv sync
+
+# Or install globally as a CLI tool
+uv tool install .
+
+# Create default config at ~/.config/metatranscribe/config.toml
+metatranscribe config init
+
+# Verify environment
+metatranscribe doctor
 ```
 
-The installer checks for Homebrew, installs `ffmpeg` and `fswatch`, creates a
-Python virtual environment at `~/.whisper-pipeline/venv`, installs
-`mlx-whisper`, and writes a default config to `~/.config/meet-mom/config.sh`.
-
-Then transcribe something:
+Transcribe a recording:
 
 ```bash
-./scripts/transcribe.sh ~/Movies/meeting.mkv
+metatranscribe transcribe ~/Movies/meeting.mkv --report
 ```
 
-First run downloads the Whisper model (~1.6 GB) from Hugging Face. Every run
-after that is fully offline.
+The first run downloads the selected Whisper model (~1.6 GB for `large-v3-turbo`)
+into `~/.cache/huggingface`. Every run after that works offline.
 
 ---
 
 ## Usage
 
-### One-off transcription
+### Transcribe one file
 
 ```bash
-# Default language (set in config)
-./scripts/transcribe.sh recording.mkv
+# Default config (Hindi / Hinglish preset)
+metatranscribe transcribe recording.mkv
 
-# Override language
-./scripts/transcribe.sh recording.mkv en
+# English with quality report and multiple outputs
+metatranscribe transcribe recording.mkv --language en --preset en --format srt,json --report
 
-# Translate any language to English instead of transcribing
-./scripts/transcribe.sh recording.mkv hi translate
+# Translate any language to English
+metatranscribe transcribe recording.mkv --language hi --task translate
+
+# Pass domain vocabulary / names
+metatranscribe transcribe recording.mkv --initial-prompt "Q4 review, OKR, Kubernetes, Bengaluru"
+
+# Preview duration, chunks, and effective settings without running Whisper
+metatranscribe transcribe recording.mkv --dry-run
+
+# All formats + offline + live output + reveal in Finder + notification + safe Trash
+metatranscribe transcribe recording.mkv --format all --offline --verbose --reveal --notify --trash-source
 ```
 
-Accepts anything ffmpeg can decode — `.mkv`, `.mp4`, `.mov`, `.mp3`, `.m4a`,
-`.wav`. There is no need to convert video to audio first; Whisper extracts the
-audio internally.
+Supported input formats: `.mkv`, `.mp4`, `.mov`, `.m4a`, `.mp3`, `.wav`, `.flac`,
+`.aac`, `.ogg`, `.webm`.
 
-### Automatic transcription (watch a folder)
+### Watch a folder
 
 ```bash
-./scripts/watch.sh
+metatranscribe watch
+metatranscribe watch ~/Movies --scan-existing
 ```
 
-Watches your recording folder and transcribes any new media file that appears.
-Stop an OBS recording, walk away, and the transcript shows up a few minutes
-later with a desktop notification.
+Uses `watchdog` to monitor `Created` and `Moved` events, waits for file size and
+mtime to settle, serializes runs with an advisory `flock` lock, and tracks
+processed files in SQLite (`~/.local/state/metatranscribe/state.db`) so restarts
+never re-transcribe completed recordings.
 
-To run it permanently in the background, see
-[`docs/AUTOSTART.md`](docs/AUTOSTART.md).
+To run permanently in the background, see [`docs/AUTOSTART.md`](docs/AUTOSTART.md).
 
-### Strip timestamps from an SRT
+### Convert an existing transcript
 
-Useful when pasting into an LLM that you'd rather feed clean prose:
+Replaces the old `srt-to-text.sh` script:
 
 ```bash
-./scripts/srt-to-text.sh transcript.srt > transcript.txt
+metatranscribe convert meeting.srt --to txt
+metatranscribe convert meeting.srt --to json -o meeting.json
+metatranscribe convert meeting.json --to vtt -o meeting.vtt
 ```
 
-### macOS Shortcut (GUI, no terminal)
+### Configuration & diagnostics
 
-A point-and-click version with a Finder file picker and a language menu:
-[`shortcuts/SHORTCUT_SETUP.md`](shortcuts/SHORTCUT_SETUP.md).
+```bash
+metatranscribe config path
+metatranscribe config init [--force]
+metatranscribe config show
+metatranscribe doctor
+```
 
 ---
 
 ## Configuration
 
-Edit `~/.config/meet-mom/config.sh` (created by the installer):
+Metatranscribe follows XDG directories:
 
-```sh
-WHISPER_MODEL="mlx-community/whisper-large-v3-turbo"
-DEFAULT_LANGUAGE="hi"
-OUTPUT_FORMAT="srt"
-WATCH_DIR="$HOME/Movies"
-OUTPUT_DIR="$HOME/Documents/Transcripts"
-TRASH_SOURCE_AFTER=false   # move the recording to Trash once transcribed
+- Config: `~/.config/metatranscribe/config.toml` (`$XDG_CONFIG_HOME`)
+- State: `~/.local/state/metatranscribe/state.db` (`$XDG_STATE_HOME`)
+- Lock: `~/.local/state/metatranscribe/transcribe.lock`
+- Logs (launchd): `~/Library/Logs/metatranscribe/`
+
+Key settings in `config.toml`:
+
+```toml
+model = "mlx-community/whisper-large-v3-turbo"
+language = "hi"
+preset = "hinglish"   # "hinglish" | "hi" | "en" | "none"
+task = "transcribe"
+formats = ["srt"]     # any of: srt, vtt, txt, tsv, json, all
+watch_dir = "~/Movies"
+output_dir = "~/Documents"
+trash_source = false
+overwrite = false
+notify = false
+reveal = false
+verbose = false
+offline = false
+condition_on_previous_text = false
+
+[audio]
+preprocess = true     # 16 kHz mono WAV via ffmpeg
+sample_rate = 16000
+highpass_hz = 80
+loudnorm = true
+
+[chunking]
+enabled = true
+max_duration_s = 600.0
+search_window_s = 60.0
+silence_noise_db = -35.0
+silence_min_duration_s = 0.6
+
+[filtering]
+enabled = true
+no_speech_prob_threshold = 0.85
+avg_logprob_threshold = -1.2
+compression_ratio_threshold = 2.4
+max_consecutive_repeats = 2
+max_ngram_repeats = 3
+drop_known_phantoms = true
+gap_merge_distance_s = 3.0
 ```
 
 ### Model choices
@@ -114,85 +180,50 @@ TRASH_SOURCE_AFTER=false   # move the recording to Trash once transcribed
 | `mlx-community/whisper-tiny` | ~75 MB | Fast, low accuracy. Testing only. |
 | `mlx-community/whisper-small` | ~500 MB | Fine for clear English. |
 | `mlx-community/whisper-large-v3-turbo` | ~1.6 GB | **Default.** Best speed/accuracy balance. |
-| `mlx-community/whisper-large-v3` | ~3 GB | Highest accuracy, slower, fewer hallucinations on poor audio. |
-
-### Output formats
-
-`srt` (default, timestamped), `txt` (plain text, no timestamps), `vtt`
-(web captions), `tsv` (opens in Excel), `json` (full segment data), or `all`.
+| `mlx-community/whisper-large-v3` | ~3 GB | Highest accuracy, fewer hallucinations on noisy audio. |
 
 ---
 
-## Language notes
+## Hindi / Hinglish & hallucination protection
 
-Whisper handles code-switched speech (Hinglish and similar) reasonably well,
-but with caveats worth knowing:
-
-- **Always pass a language explicitly.** Auto-detection samples only the first
-  30 seconds and locks that choice in for the whole file. If a meeting opens
-  with English small talk and continues in Hindi, the entire transcript
-  degrades — often into a repeating `foreign` loop.
-- **For Hinglish, prefer `hi` over `en`.** Hindi training data contains plenty
-  of naturally code-switched speech. Output arrives in Devanagari, with English
-  terms transliterated (`meeting` → `मीटिंग`).
-- **Whisper cannot output Roman-script Hinglish.** You get Devanagari or
-  English. Transliterate afterwards if you need Roman script.
-- **`--condition-on-previous-text False` is set by default** in these scripts.
-  Without it, one garbled segment poisons everything after it, producing minutes
-  of a single repeated word. This is the single most useful flag for imperfect
-  meeting audio.
+- **Explicit language by default.** Auto-detection samples only the first 30
+  seconds and locks it for the whole file; passing `--language auto` prints a
+  warning.
+- **`hinglish` preset** maps to Whisper `hi`, keeps
+  `condition_on_previous_text=False`, and tightens hallucination thresholds.
+  Output arrives in Devanagari with English terms transliterated.
+- **Post-processing & gap reports** remove `foreign`/silence placeholders,
+  confidence anomalies, consecutive duplicate segments, and runaway word/phrase
+  n-gram loops (Latin and Devanagari). Use `--report` (or inspect `quality_report`
+  in `.json` output) to see merged gap timestamp ranges.
 
 ---
 
 ## Generating minutes
 
-[`prompts/minutes-of-meeting.md`](prompts/minutes-of-meeting.md) contains a
-prompt template that turns a raw transcript into structured minutes — decisions,
-action items with owners, figures discussed, open questions. It explicitly tells
-the model to ignore hallucinated repetition, which raw Whisper output of noisy
-audio tends to contain.
-
-This is the one step that is not local: whichever assistant you paste into
-receives the transcript. If a particular meeting is sensitive, either redact
-first or run a local model (see [`docs/LOCAL_LLM.md`](docs/LOCAL_LLM.md)) to keep
-the whole chain offline.
+[`prompts/minutes-of-meeting.md`](prompts/minutes-of-meeting.md) provides prompt
+templates for converting transcripts into structured Minutes of Meeting. To keep
+summarization offline as well, see [`docs/LOCAL_LLM.md`](docs/LOCAL_LLM.md).
 
 ---
 
-## Requirements
+## Development
 
-- Apple Silicon Mac (M1 or newer) — MLX does not support Intel Macs
-- macOS 13.5+
-- Python 3.9+
-- Homebrew
-- ~2 GB free disk for the default model
-
----
-
-## Troubleshooting
-
-Common failures — repeated `foreign` output, silent Shortcuts, empty
-transcripts, PATH errors — are covered in
-[`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
+```bash
+uv sync --dev
+uv run pytest
+uv run ruff check src tests
+```
 
 ---
 
-## Recording setup
+## Additional docs
 
-OBS configuration tips for audio-focused recording (small files, low CPU during
-calls) are in [`docs/OBS_SETUP.md`](docs/OBS_SETUP.md).
-
----
-
-## Privacy
-
-Transcription runs locally on your hardware. The only network access is the
-one-time model download from Hugging Face on first use; the model is then cached
-in `~/.cache/huggingface` and reused offline. Your audio is never uploaded.
-
-Recording a meeting may require consent from participants depending on your
-jurisdiction and institution's policy. That is your responsibility, not this
-tool's.
+- [`docs/OBS_SETUP.md`](docs/OBS_SETUP.md) — local audio capture settings
+- [`docs/AUTOSTART.md`](docs/AUTOSTART.md) — launchd background watcher
+- [`docs/LOCAL_LLM.md`](docs/LOCAL_LLM.md) — offline summarization options
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — common fixes
+- [`shortcuts/SHORTCUT_SETUP.md`](shortcuts/SHORTCUT_SETUP.md) — macOS Shortcut GUI wrapper
 
 ---
 

@@ -3,7 +3,6 @@
 *.vtt
 *.tsv
 *.txt
-!requirements.txt
 *.json
 !package.json
 *.mkv
@@ -12,16 +11,28 @@
 *.mp3
 *.m4a
 *.wav
+*.flac
 transcripts/
 recordings/
 
-# Local config (may contain personal paths)
-config.local.sh
+# Local config and state (may contain personal paths)
+config.local.toml
+state.db
+state.db-journal
+state.db-wal
+state.db-shm
 
-# Python
+# Python / packaging
+.venv/
 venv/
 __pycache__/
 *.pyc
+*.pyo
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 
 # macOS
 .DS_Store

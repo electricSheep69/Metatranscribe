@@ -1,3 +1,0 @@
-# Installed by install.sh into ~/.whisper-pipeline/venv
-# Pinned loosely — mlx-whisper tracks MLX releases closely.
-mlx-whisper>=0.4.0

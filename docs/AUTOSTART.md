@@ -1,51 +1,46 @@
 # Running the watcher automatically
 
-`watch.sh` runs in the foreground and stops when you close the terminal. To keep
-it running permanently, load it as a launchd agent.
+`metatranscribe watch` runs in the foreground until stopped with Ctrl-C. To keep
+it running in the background from login, install the included `launchd` agent.
 
 ## Install
 
-1. Copy the plist template and substitute your paths:
+1. Ensure the log directory exists:
 
 ```bash
-sed "s|__HOME__|$HOME|g; s|__REPO__|$(pwd)|g" \
-  launchd/com.local.meetmom.watch.plist \
-  > ~/Library/LaunchAgents/com.local.meetmom.watch.plist
+mkdir -p ~/Library/Logs/metatranscribe
 ```
 
-2. Load it:
+2. Install the plist template with your paths (replace `__BIN__` with the full
+   path returned by `command -v metatranscribe`):
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.local.meetmom.watch.plist
+sed "s|__HOME__|$HOME|g; s|__BIN__|$(command -v metatranscribe)|g" \
+  launchd/com.metatranscribe.watch.plist \
+  > ~/Library/LaunchAgents/com.metatranscribe.watch.plist
 ```
 
-The watcher now starts at login and restarts if it crashes.
-
-## Check it is running
+3. Load the agent:
 
 ```bash
-launchctl list | grep meetmom
+launchctl load ~/Library/LaunchAgents/com.metatranscribe.watch.plist
 ```
 
-Logs are written to `~/Library/Logs/meetmom-watch.log` and
-`~/Library/Logs/meetmom-watch.err`.
-
-## Stop it
+## Check status and logs
 
 ```bash
-launchctl unload ~/Library/LaunchAgents/com.local.meetmom.watch.plist
+launchctl list | grep metatranscribe
+tail -f ~/Library/Logs/metatranscribe/watch.log ~/Library/Logs/metatranscribe/watch.err
+```
+
+## Stop or uninstall
+
+```bash
+launchctl unload ~/Library/LaunchAgents/com.metatranscribe.watch.plist
 ```
 
 ## Permissions
 
-The first time the agent touches your recording or Documents folders, macOS may
-block it silently. Grant **Full Disk Access** to `/bin/zsh` in
-**System Settings → Privacy & Security → Full Disk Access**, or move the watched
-folder somewhere outside the protected directories (anywhere under `~/Movies`
-generally works without extra permissions).
-
-## Is this worth it?
-
-Only if you record frequently. Running `./scripts/watch.sh` in a terminal tab
-before a meeting is simpler, easier to reason about, and easier to stop. The
-launchd agent is for the case where you want to never think about it again.
+If macOS blocks access to `~/Movies` or `~/Documents`, grant **Full Disk Access**
+to the `metatranscribe` binary (or Python interpreter in the venv) under
+**System Settings → Privacy & Security → Full Disk Access**.

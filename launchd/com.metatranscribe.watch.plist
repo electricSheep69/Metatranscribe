@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Template. Substitute placeholders before installing (see docs/AUTOSTART.md):
+
+    sed "s|__HOME__|$HOME|g; s|__BIN__|$(command -v metatranscribe)|g" \
+      launchd/com.metatranscribe.watch.plist \
+      > ~/Library/LaunchAgents/com.metatranscribe.watch.plist
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.metatranscribe.watch</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__BIN__</string>
+        <string>watch</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/metatranscribe/watch.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/metatranscribe/watch.err</string>
+</dict>
+</plist>
