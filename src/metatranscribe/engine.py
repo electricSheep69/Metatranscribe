@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from metatranscribe.models import Segment
+
+FrameProgressCallback = Callable[[float], None]
 
 
 class EngineError(RuntimeError):
@@ -70,10 +72,53 @@ class TranscribeOptions:
     offline: bool = False
 
 
+@contextmanager
+def _capture_tqdm_progress(on_progress: FrameProgressCallback | None) -> Iterator[None]:
+    """Intercept mlx_whisper's internal tqdm frame progress bar without modifying it."""
+    if on_progress is None:
+        yield
+        return
+    try:
+        import tqdm  # type: ignore[import-not-found]
+    except ImportError:
+        yield
+        return
+
+    original_tqdm = tqdm.tqdm
+
+    class _ProgressProxy:
+        def __init__(self, *args: Any, total: float | None = None, **kwargs: Any) -> None:
+            self.total = float(total) if total else 0.0
+            self.n = 0.0
+
+        def __enter__(self) -> _ProgressProxy:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def update(self, n: float = 1) -> None:
+            self.n += float(n)
+            if self.total > 0:
+                on_progress(max(0.0, min(1.0, self.n / self.total)))
+
+    tqdm.tqdm = _ProgressProxy
+    try:
+        yield
+    finally:
+        tqdm.tqdm = original_tqdm
+
+
 class TranscriptionEngine(Protocol):
     """Protocol implemented by MLX Whisper and test fakes."""
 
-    def transcribe(self, audio_path: Path, options: TranscribeOptions) -> list[Segment]:
+    def transcribe(
+        self,
+        audio_path: Path,
+        options: TranscribeOptions,
+        *,
+        on_progress: FrameProgressCallback | None = None,
+    ) -> list[Segment]:
         ...
 
 
@@ -110,7 +155,13 @@ def parse_whisper_segments(result: dict[str, Any], *, chunk_index: int = 0) -> l
 class MLXWhisperEngine:
     """Thin adapter around mlx_whisper.transcribe (lazy-imported)."""
 
-    def transcribe(self, audio_path: Path, options: TranscribeOptions) -> list[Segment]:
+    def transcribe(
+        self,
+        audio_path: Path,
+        options: TranscribeOptions,
+        *,
+        on_progress: FrameProgressCallback | None = None,
+    ) -> list[Segment]:
         try:
             import mlx_whisper  # type: ignore[import-not-found]
         except ImportError as exc:
@@ -145,7 +196,7 @@ class MLXWhisperEngine:
             kwargs["logprob_threshold"] = options.logprob_threshold
 
         try:
-            with _hf_offline_env(options.offline):
+            with _hf_offline_env(options.offline), _capture_tqdm_progress(on_progress):
                 result = mlx_whisper.transcribe(str(audio_path), **kwargs)
         except Exception as exc:
             raise EngineError(f"mlx-whisper failed on {audio_path}: {exc}") from exc

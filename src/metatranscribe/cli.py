@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from metatranscribe import __version__
+from metatranscribe.cassette import CassetteDisplay, run_demo
 from metatranscribe.config import (
     Config,
     ConfigError,
@@ -79,12 +80,18 @@ def _apply_overrides(cfg: Config, args: argparse.Namespace) -> Config:
 
 def _cmd_transcribe(args: argparse.Namespace) -> int:
     cfg = _apply_overrides(load_config(args.config), args)
+    use_cassette = (
+        not args.dry_run
+        and (args.cassette if args.cassette is not None else sys.stdout.isatty())
+    )
+    display = CassetteDisplay(label="METATRANSCRIBE 90") if use_cassette else None
     result = run_pipeline(
         Path(args.file),
         cfg,
         dry_run=args.dry_run,
         clear_cache=args.clear_cache,
         on_progress=print,
+        display=display,
     )
     if args.dry_run:
         return 0
@@ -94,6 +101,10 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
         print("")
         print(format_report_text(result.transcript.report))
     return 0
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    return run_demo(duration_s=args.duration, fail=args.fail)
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
@@ -225,7 +236,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tx.add_argument("--loudnorm", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable ffmpeg loudnorm filter during preprocessing.")
     p_tx.add_argument("--filter", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable hallucination and repetition filtering.")
     p_tx.add_argument("--offline", action=argparse.BooleanOptionalAction, default=None, help="Strictly block Hugging Face Hub network checks (use cached snapshot only).")
-    p_tx.add_argument("-v", "--verbose", action="store_true", help="Print live decoded segments from mlx-whisper.")
+    p_tx.add_argument("-v", "--verbose", action="store_true", help="Print live decoded segments from mlx-whisper (use with --no-cassette on a TTY).")
+    p_tx.add_argument("--cassette", action=argparse.BooleanOptionalAction, default=None, help="Show/hide the animated ASCII cassette progress display.")
     p_tx.add_argument("--reveal", action="store_true", help="Reveal the generated transcript in Finder when done.")
     p_tx.add_argument("--report", action="store_true", help="Print post-processing quality report.")
     p_tx.add_argument("--overwrite", action="store_true", help="Overwrite existing output files.")
@@ -263,6 +275,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check system dependencies and configuration.")
     p_doc.set_defaults(func=_cmd_doctor)
 
+    # demo
+    p_demo = sub.add_parser("demo", help="Play the ASCII cassette animation without real audio.")
+    p_demo.add_argument("--duration", type=float, default=6.0, help="Demo progress duration in seconds.")
+    p_demo.add_argument("--fail", action="store_true", help="Simulate a FAILED state mid-run.")
+    p_demo.set_defaults(func=_cmd_demo)
+
     return parser
 
 
@@ -271,6 +289,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
+    except KeyboardInterrupt:
+        print("\nCancelled.", file=sys.stderr)
+        return 130
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2

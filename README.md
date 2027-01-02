@@ -19,6 +19,26 @@ Recording ──▶ ffmpeg normalize ──▶ pause-aware chunking ──▶ ml
 
 ---
 
+## Screenshots
+
+1. **Pick a recording** (via Apple Shortcut Finder dialog)
+
+   ![Pick a recording in Finder](docs/assets/01-pick-recording.jpg)
+
+2. **Choose language** (`Hindi/English` or `English`)
+
+   ![Choose language menu](docs/assets/02-choose-language.jpg)
+
+3. **Run locally in iTerm** (16 kHz WAV normalization, pause detection, chunking)
+
+   ![Running Metatranscribe in iTerm](docs/assets/03-transcribing.jpg)
+
+4. **Output & quality report** (hallucination/repeat filtering and gap timestamps)
+
+   ![Output path and quality report in iTerm](docs/assets/04-report.jpg)
+
+---
+
 ## Requirements
 
 - Apple Silicon Mac (`arm64`, M1 or newer)

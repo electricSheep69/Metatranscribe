@@ -10,6 +10,7 @@ from pathlib import Path
 
 from metatranscribe.audio import extract_wav, probe_media
 from metatranscribe.cache import ChunkCache, compute_job_key
+from metatranscribe.cassette import CassetteDisplay
 from metatranscribe.chunking import detect_silences, plan_chunks, slice_wav_chunks
 from metatranscribe.config import Config
 from metatranscribe.engine import MLXWhisperEngine, TranscribeOptions, TranscriptionEngine
@@ -50,6 +51,7 @@ def run_pipeline(
     dry_run: bool = False,
     clear_cache: bool = False,
     on_progress: ProgressCallback | None = None,
+    display: CassetteDisplay | None = None,
     lock_path: Path | None = None,
     trash_dir: Path | None = None,
     cache_root: Path | None = None,
@@ -61,7 +63,9 @@ def run_pipeline(
     if not source_path.is_file():
         raise FileNotFoundError(f"Media file not found: {source_path}")
 
-    emit = on_progress or (lambda _msg: None)
+    # Suppress raw line prints on TTY while cassette owns the terminal rows.
+    raw_emit = on_progress or (lambda _msg: None)
+    emit = (lambda _msg: None) if (display is not None and display.is_tty) else raw_emit
     resolved_lang = resolve_language(
         cfg.language,
         cfg.preset,
@@ -259,10 +263,11 @@ def run_pipeline(
                     no_speech_threshold=resolved_lang.filter_overrides.no_speech_prob_threshold,
                     compression_ratio_threshold=resolved_lang.filter_overrides.compression_ratio_threshold,
                     logprob_threshold=resolved_lang.filter_overrides.avg_logprob_threshold,
-                    verbose=cfg.verbose,
+                    verbose=False if (display is not None and display.is_tty) else cfg.verbose,
                     offline=cfg.offline,
                 )
 
+                total_dur = max(working_duration_s, 1e-6)
                 for chunk in chunks:
                     cached_segs = cache.load_chunk(chunk.index) if cache is not None else None
                     if cached_segs is not None:
@@ -271,6 +276,8 @@ def run_pipeline(
                             f"Resumed chunk {chunk.index + 1}/{len(chunks)} from cache "
                             f"({len(cached_segs)} segments)"
                         )
+                        if display is not None:
+                            display.update(progress=chunk.end_s / total_dur, status="TRANSCRIBING")
                         raw_segments.extend(cached_segs)
                         continue
 
@@ -285,7 +292,28 @@ def run_pipeline(
                             f"(language={resolved_lang.display_language})..."
                         )
                     try:
-                        chunk_segs = active_engine.transcribe(chunk.path, options)
+                        if display is not None:
+                            c_start = chunk.start_s
+                            c_dur = chunk.duration_s
+
+                            def _on_frame(
+                                frac: float,
+                                _s: float = c_start,
+                                _d: float = c_dur,
+                            ) -> None:
+                                display.update(
+                                    progress=(_s + _d * frac) / total_dur,
+                                    status="TRANSCRIBING",
+                                )
+
+                            try:
+                                chunk_segs = active_engine.transcribe(
+                                    chunk.path, options, on_progress=_on_frame
+                                )
+                            except TypeError:
+                                chunk_segs = active_engine.transcribe(chunk.path, options)
+                        else:
+                            chunk_segs = active_engine.transcribe(chunk.path, options)
                     except Exception:
                         if cache is not None and chunk.index > 0:
                             emit(
@@ -293,6 +321,8 @@ def run_pipeline(
                                 f"Completed chunks are cached at {cache.job_dir} — re-run to resume."
                             )
                         raise
+                    if display is not None:
+                        display.update(progress=chunk.end_s / total_dur, status="TRANSCRIBING")
                     shifted = shift_segments(chunk_segs, chunk.start_s, chunk_index=chunk.index)
                     if cache is not None:
                         cache.save_chunk(chunk.index, shifted)
@@ -353,7 +383,23 @@ def run_pipeline(
             trashed_to=trashed_to,
         )
 
-    if use_lock:
-        with transcription_lock(path=lock_path):
-            return _execute()
-    return _execute()
+    def _run_with_optional_lock() -> PipelineResult:
+        if use_lock:
+            with transcription_lock(path=lock_path):
+                return _execute()
+        return _execute()
+
+    if display is None:
+        return _run_with_optional_lock()
+
+    display.start(status="TRANSCRIBING")
+    try:
+        result = _run_with_optional_lock()
+    except KeyboardInterrupt:
+        display.stop(status="FAILED", error="Cancelled (Ctrl+C)")
+        raise
+    except Exception as exc:
+        display.stop(status="FAILED", error=str(exc) or type(exc).__name__)
+        raise
+    display.stop(status="COMPLETE")
+    return result
